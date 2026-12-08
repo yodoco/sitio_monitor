@@ -5,7 +5,7 @@ import { ClerkProvider, SignIn, SignUp, useClerk } from '@clerk/react';
 import { publishableKeyFromHost } from '@clerk/react/internal';
 import { esES, enUS } from '@clerk/localizations';
 import { shadcn } from '@clerk/themes';
-import { Route, Switch, useLocation, Router as WouterRouter, Link } from 'wouter';
+import { Route, Switch, useLocation, useSearch, Router as WouterRouter, Link } from 'wouter';
 import { ErrorBoundary } from '@/components/error-boundary';
 import { Toaster } from '@/components/ui/toaster';
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -14,6 +14,7 @@ import { Wordmark } from '@/components/site/shared';
 import { Seo } from '@/components/site/seo';
 import { PublicRoutes } from './public-routes';
 import AdminPage from '@/pages/admin';
+import InteligenciaInmobiliariaPage from '@/pages/inteligencia-inmobiliaria';
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { refetchOnWindowFocus: true, staleTime: 30_000 } } });
 const initialSite = document.getElementById('monitor-site-data')?.textContent;
@@ -87,15 +88,17 @@ const clerkAppearance = {
   },
 };
 
-function AuthFrame({ children }: { children: ReactNode }) {
+function AuthFrame({ children, tablero = false }: { children: ReactNode; tablero?: boolean }) {
   const { t } = useLang();
   return (
     <div className="hero-bg relative flex min-h-[100dvh] flex-col items-center justify-center gap-8 px-4 py-12">
-      <Seo title={t('Acceso administrador', 'Admin access')} description="Monitor" noindex />
+      <Seo title={tablero ? t('Inteligencia inmobiliaria', 'Real estate intelligence') : t('Acceso administrador', 'Admin access')} description="Monitor" noindex />
       <Link href="/" className="relative"><Wordmark light /></Link>
       <div className="relative w-full">{children}</div>
       <p className="relative max-w-sm text-center text-xs text-white/60">
-        {t('Acceso exclusivo para administradores autorizados de Monitor. Crear una cuenta no otorga permisos.', 'Access exclusive to authorized Monitor administrators. Creating an account does not grant permissions.')}
+        {tablero
+          ? t('Acceso solo para usuarios invitados por Monitor.', 'Access only for users invited by Monitor.')
+          : t('Acceso exclusivo para administradores autorizados de Monitor. Crear una cuenta no otorga permisos.', 'Access exclusive to authorized Monitor administrators. Creating an account does not grant permissions.')}
       </p>
     </div>
   );
@@ -113,6 +116,41 @@ function SignUpPage() {
   return (
     <AuthFrame>
       <SignUp routing="path" path={`${basePath}/ad-min/sign-up`} signInUrl={`${basePath}/ad-min/sign-in`} fallbackRedirectUrl={`${basePath}/ad-min`} />
+    </AuthFrame>
+  );
+}
+
+const TABLERO = '/inteligencia-inmobiliaria';
+function TableroSignInPage() {
+  return (
+    <AuthFrame tablero>
+      {/* El registro es solo por invitación: se oculta el enlace "Crear cuenta". */}
+      <SignIn routing="path" path={`${basePath}${TABLERO}/sign-in`} fallbackRedirectUrl={`${basePath}${TABLERO}`} appearance={{ elements: { footerAction: 'hidden' } }} />
+    </AuthFrame>
+  );
+}
+
+function TableroSignUpPage() {
+  const { t } = useLang();
+  // Solo se puede crear la cuenta desde el enlace de la invitación (trae __clerk_ticket); sin él no hay formulario de registro.
+  const search = useSearch();
+  const conInvitacion = new URLSearchParams(search).has('__clerk_ticket');
+  return (
+    <AuthFrame tablero>
+      {conInvitacion
+        ? <SignUp routing="path" path={`${basePath}${TABLERO}/sign-up`} signInUrl={`${basePath}${TABLERO}/sign-in`} fallbackRedirectUrl={`${basePath}${TABLERO}`} />
+        : (
+          <div className="mx-auto w-[440px] max-w-full rounded-2xl border border-[hsl(212_28%_89%)] bg-[hsl(210_40%_99.5%)] p-8 shadow-xl" data-testid="tablero-invite-only">
+            <h1 className="text-xl font-bold text-navy">{t('El acceso es solo por invitación', 'Access is by invitation only')}</h1>
+            <p className="mt-2 text-sm leading-relaxed text-slate-text">
+              {t('Para crear tu cuenta usa el enlace del correo de invitación que te mandó Monitor. Si ya tienes cuenta, inicia sesión.', 'To create your account, use the link in the invitation email Monitor sent you. If you already have an account, sign in.')}
+            </p>
+            <div className="mt-6 flex flex-wrap gap-3">
+              <Link href={`${TABLERO}/sign-in`} className="btn-primary">{t('Iniciar sesión', 'Sign in')}</Link>
+              <a href="mailto:holamonitor@gmail.com?subject=Invitaci%C3%B3n%20a%20inteligencia%20inmobiliaria" className="btn-outline">{t('Pedir invitación', 'Request an invitation')}</a>
+            </div>
+          </div>
+        )}
     </AuthFrame>
   );
 }
@@ -142,6 +180,9 @@ function RoutedErrorBoundary({ children }: { children: ReactNode }) {
 function AppRoutes() {
   return (
     <Switch>
+      <Route path="/inteligencia-inmobiliaria/sign-in/*?" component={TableroSignInPage} />
+      <Route path="/inteligencia-inmobiliaria/sign-up/*?" component={TableroSignUpPage} />
+      <Route path="/inteligencia-inmobiliaria">{() => <RoutedErrorBoundary><InteligenciaInmobiliariaPage /></RoutedErrorBoundary>}</Route>
       <Route path="/ad-min/sign-in/*?" component={SignInPage} />
       <Route path="/ad-min/sign-up/*?" component={SignUpPage} />
       <Route path="/ad-min">{() => <RoutedErrorBoundary><AdminPage /></RoutedErrorBoundary>}</Route>
@@ -151,9 +192,10 @@ function AppRoutes() {
 }
 
 function ClerkProviderWithRoutes() {
-  const [, setLocation] = useLocation();
+  const [location, setLocation] = useLocation();
   const { lang } = useLang();
   const base = lang === 'es' ? esES : enUS;
+  const enTablero = location.startsWith(TABLERO);
   return (
     <ClerkProvider
       publishableKey={clerkPubKey}
@@ -170,7 +212,7 @@ function ClerkProviderWithRoutes() {
           ...base.signIn,
           start: {
             ...base.signIn?.start,
-            title: lang === 'es' ? 'Administrador Monitor' : 'Monitor administration',
+            title: enTablero ? (lang === 'es' ? 'Inteligencia inmobiliaria' : 'Real estate intelligence') : (lang === 'es' ? 'Administrador Monitor' : 'Monitor administration'),
             subtitle: lang === 'es' ? 'Inicia sesión con tu correo autorizado' : 'Sign in with your authorized email',
           },
         },
@@ -178,7 +220,7 @@ function ClerkProviderWithRoutes() {
           ...base.signUp,
           start: {
             ...base.signUp?.start,
-            title: lang === 'es' ? 'Registrar correo autorizado' : 'Register authorized email',
+            title: enTablero ? (lang === 'es' ? 'Crear tu cuenta' : 'Create your account') : (lang === 'es' ? 'Registrar correo autorizado' : 'Register authorized email'),
             subtitle: lang === 'es' ? 'Solo correos autorizados obtienen acceso' : 'Only authorized emails get access',
           },
         },

@@ -9,6 +9,21 @@
 - Desarrollo y publicación usan cuentas de Clerk separadas. La lista de correos inicial también se aplica en producción; el dueño debe verificar su correo allí. Los cambios posteriores se guardan en la base de datos correspondiente.
 - El panel permite gestionar contenido, páginas adicionales, publicaciones, imágenes, videos y enlaces, y atender contactos y cotizaciones.
 
+## Inteligencia inmobiliaria (tablero privado)
+
+- Dirección: `/inteligencia-inmobiliaria`. No tiene enlaces en el sitio; `robots.txt` y `noindex` lo dejan fuera de buscadores.
+- Acceso por invitación: al autorizar un correo en el panel (pestaña **Inteligencia inmobiliaria**), Clerk le envía una invitación para crear su cuenta. Quien ya tiene cuenta no recibe invitación: entra con su contraseña. Entran los correos autorizados y los administradores (máximo 200 correos).
+- Al quitar un correo, pierde el acceso de inmediato y se revoca su invitación pendiente. El panel muestra si cada correo ya creó su cuenta y permite reenviar la invitación.
+- Inicio de sesión: `/inteligencia-inmobiliaria/sign-in` (sin enlace para crear cuenta). Registro: `/inteligencia-inmobiliaria/sign-up`, solo con el enlace de la invitación; sin él, la página indica que el acceso es por invitación.
+- El registro sigue abierto en `/ad-min/sign-up`, pero una cuenta creada ahí no da acceso al tablero si su correo no está autorizado. Cerrar el registro por completo se hace en la configuración de Clerk (modo restringido) y afecta también al panel.
+- Datos: se cargan desde el panel con el `datos.json` que genera Monitor cada mes. Se guardan en la tabla `monitor_tablero_data` y solo los entrega `GET /api/tablero/data` a cuentas autorizadas (comprimidos y con ETag).
+- **No subir `datos.json` a `public/`, a la biblioteca multimedia ni al repositorio**: sería público.
+- Página "Vertical: oferta actual": si `datos.json` trae `oferta.campo`, muestra la tabla del levantamiento en campo (unidades, disponibles, % vendido, precio de lista y nota de la sala) y la opción "Vendidos". Los campos por proyecto son `vis`, `disp`, `vend` y `cam`.
+- Código del tablero (sin datos): `public/inteligencia-inmobiliaria/tablero/` (`index.html` y `tablero.js`). Lo genera Monitor; se reemplaza completo cuando cambie el tablero.
+- La página muestra el tablero en un marco. Su botón "Cerrar sesión" le pide a la página cerrar la sesión de Clerk; si la sesión vence, el tablero avisa y la página vuelve a validar el acceso.
+- Tablas nuevas: `monitor_tablero_access` y `monitor_tablero_data`. En desarrollo: `pnpm --filter @workspace/db run push`; en producción se aplican al publicar.
+- Mapa: fondo de calles de OpenStreetMap, para uso moderado. Con muchos usuarios conviene cambiar `fondoMapa` en `index.html` por un proveedor de mapas.
+
 ## Solicitudes y Resend
 
 - Las solicitudes válidas se guardan en PostgreSQL antes de intentar enviar la notificación.
