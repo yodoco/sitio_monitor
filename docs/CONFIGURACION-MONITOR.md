@@ -18,6 +18,7 @@
 - El registro sigue abierto en `/ad-min/sign-up`, pero una cuenta creada ahí no da acceso al tablero si su correo no está autorizado. Cerrar el registro por completo se hace en la configuración de Clerk (modo restringido) y afecta también al panel.
 - Datos: se cargan desde el panel con el `datos.json` que genera Monitor cada mes. Se guardan en la tabla `monitor_tablero_data` y solo los entrega `GET /api/tablero/data` a cuentas autorizadas (comprimidos y con ETag).
 - **No subir `datos.json` a `public/`, a la biblioteca multimedia ni al repositorio**: sería público.
+- Página "Vertical: oferta actual": si `datos.json` trae `oferta.campo`, muestra la tabla del levantamiento en campo (unidades, disponibles, % vendido, precio de lista y nota de la sala) y la opción "Vendidos". Los campos por proyecto son `vis`, `disp`, `vend` y `cam`.
 - Código del tablero (sin datos): `public/inteligencia-inmobiliaria/tablero/` (`index.html` y `tablero.js`). Lo genera Monitor; se reemplaza completo cuando cambie el tablero.
 - La página muestra el tablero en un marco. Su botón "Cerrar sesión" le pide a la página cerrar la sesión de Clerk; si la sesión vence, el tablero avisa y la página vuelve a validar el acceso.
 - Tablas nuevas: `monitor_tablero_access` y `monitor_tablero_data`. En desarrollo: `pnpm --filter @workspace/db run push`; en producción se aplican al publicar.

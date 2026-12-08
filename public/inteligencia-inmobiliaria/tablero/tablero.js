@@ -784,7 +784,7 @@ PAG['vertical-ventas'] = (per) => {
 // Avance con fuentes públicas: lista de proyectos de Monitor, páginas de desarrolladores y portales, y el Registro Público.
 // Las cifras del Registro se calculan aquí con los mismos datos del resto del tablero.
 PAG['vertical-oferta'] = () => {
-  const O = R.oferta, out = { titulo: 'Vertical: oferta actual', sub: 'Proyectos verticales en venta hoy · avance al ' + (O ? O.fecha : ''), moneda: false, filtros: false };
+  const O = R.oferta, out = { titulo: 'Vertical: oferta actual', sub: 'Proyectos verticales en venta hoy · fuentes públicas al ' + (O ? O.fecha + (O.campo ? ' y campo del ' + O.campo.fecha : '') : ''), moneda: false, filtros: false };
   if (!O) { out.html = vacio; return out; }
   const idx = new Map(COL.map((c, i) => [c[1], i])), reg = new Map();
   O.filas.forEach((f) => { if (f.reg && idx.has(f.reg)) reg.set(idx.get(f.reg), f); });
@@ -802,19 +802,28 @@ PAG['vertical-oferta'] = () => {
   const filas = O.filas.map((f) => { const o = f.reg && idx.has(f.reg) ? est.get(idx.get(f.reg)) : null; return Object.assign({}, f, { n: o ? o.n : (f.reg ? 0 : NaN), dev: o ? o.dev : NaN, u12: o ? o.u12 : NaN, a: o ? o.a : NaN, b: o ? o.b : NaN, med: o ? med(o.pr) : NaN, m2: o ? med(o.m2) : NaN, anio: o ? o.anio : null }); });
   const d1 = filas.filter((f) => f.d1), nD1 = d1.reduce((s, f) => s + (f.n || 0), 0);
   const cuenta = (k, v) => filas.filter((f) => f[k] === v).length;
-  const SIT = ['En construcción o preventa', 'Terminado, con unidades en venta', 'Con escrituras recientes; venta actual por confirmar'];
-  const nC = cuenta('sit', SIT[0]), nT = cuenta('sit', SIT[1]), nR = cuenta('sit', SIT[2]), nAlta = cuenta('conf', 'Alta');
+  const SIT = ['En construcción o preventa', 'Terminado, con unidades en venta', 'Con escrituras recientes; venta actual por confirmar', 'Terminado y vendido'];
+  const nC = cuenta('sit', SIT[0]), nT = cuenta('sit', SIT[1]), nR = cuenta('sit', SIT[2]), nV = cuenta('sit', SIT[3]), nAlta = cuenta('conf', 'Alta');
+  // levantamiento en campo: proyectos visitados (disponibles y % vendido según la sala de ventas)
+  const cam = filas.filter((f) => f.vis), nCam70 = cam.filter((f) => f.vend >= 0.7).length, dispCam = cam.reduce((s, f) => s + (f.disp || 0), 0);
+  const mayorDisp = cam.slice().sort((x, y) => (y.disp || 0) - (x.disp || 0))[0];
   const cSinEsc = filas.filter((f) => f.sit === SIT[0] && !(f.n > 0)).length, sinU = filas.filter((f) => f.u == null).length, sinP = filas.filter((f) => !f.pr).length;
-  QA.oferta = { proyectos: filas.length, excluidas: O.excluidas.length, construccion: nC, terminados: nT, registro: nR, alta: nAlta, totV: totV, d1: d1.map((f) => ({ p: f.p, reg: f.reg, n: f.n, dev: f.dev, u12: f.u12, med: f.med, m2: f.m2, a: f.a, b: f.b })), nD1: nD1 };
+  QA.oferta = { proyectos: filas.length, excluidas: O.excluidas.length, construccion: nC, terminados: nT, registro: nR, vendidos: nV, alta: nAlta, totV: totV, campo: { n: cam.length, n70: nCam70, disp: dispCam }, d1: d1.map((f) => ({ p: f.p, reg: f.reg, n: f.n, dev: f.dev, u12: f.u12, med: f.med, m2: f.m2, a: f.a, b: f.b })), nD1: nD1 };
   const lnk = (f, t) => f.url ? '<a href="' + esc(f.url) + '" target="_blank" rel="noopener">' + esc(t || f.fu1 || f.fu) + '</a>' : esc(t || f.fu);
   const ym = (v) => nulo(v) ? '' : ymCorto(v), num = (v) => nulo(v) ? '' : fN(v);
   const tl = [
     { l: 'Proyectos identificados', v: fN(filas.length), n: 'Sin colonias, oficinas, renta ni duplicados' },
     { l: 'En construcción o preventa', v: fN(nC), n: fN(cSinEsc) + ' aún sin escrituras en el Registro' },
-    { l: 'Terminados con unidades en venta', v: fN(nT), n: 'Más ' + fN(nR) + ' con escrituras recientes por confirmar' },
+    { l: 'Terminados con unidades en venta', v: fN(nT), n: 'Más ' + fN(nV) + ' terminados y vendidos, y ' + fN(nR) + ' por confirmar' },
     { l: 'Con fuente oficial', v: fN(nAlta), n: fPct(nAlta / filas.length) + ': sitio o página del desarrollador' },
     { l: 'Distrito Uno', v: fPct(nD1 / totV), n: fN(nD1) + ' de ' + fN(totV) + ' escrituras verticales desde 2019' }
   ];
+  if (cam.length) tl.push({ l: 'Disponibles en proyectos visitados', v: fN(dispCam), n: mayorDisp.p + ': ' + fN(mayorDisp.disp) + ' (' + fPct(mayorDisp.disp / dispCam, 0) + ')' });
+  const tCam = cam.length ? tabla('t-campo', [{ k: 'p', t: 'Proyecto', html: (r) => esc(r.p) + (r.d1 ? ' <span class="chip-d1">Distrito Uno</span>' : '') },
+    { k: 'u', t: 'Unidades', num: true, fmt: (v) => nulo(v) ? 'No publicado' : fN(v) }, { k: 'disp', t: 'Disponibles', num: true, fmt: (v) => nulo(v) ? '' : fN(v) },
+    { k: 'vend', t: 'Vendido', num: true, cls: 's', fmt: (v) => nulo(v) ? '' : fPct(v, 0) },
+    { k: 'pr', t: 'Precio de lista', fmt: (v, r) => v ? v + (r.vig ? ' ‡' : '') : (r.sit === SIT[3] ? 'Vendido' : 'No publicado') },
+    { k: 'cam', t: 'Lo que dijo la sala de ventas', w: '34%', nosort: true }], cam, { orden: 'vend' }) : '';
   // Distrito Uno: escrituras por torre y por año
   const dOrd = d1.slice().sort((x, y) => (y.n || 0) - (x.n || 0));
   const bD1 = dOrd.filter((f) => f.reg).map((f) => ({ t: f.p, v: f.n || 0, v2: f.dev || 0, txt: fN(f.n || 0) + ' · ' + fPct((f.n || 0) / nD1), tip: f.p + '\nEscrituras desde 2019: ' + fN(f.n || 0) + '\nPrimera venta (desarrollador): ' + fN(f.dev || 0) + '\nÚltimos 12 meses: ' + fN(f.u12 || 0) }));
@@ -830,23 +839,25 @@ PAG['vertical-oferta'] = () => {
   // tabla de la ciudad
   if (st.ofs == null) st.ofs = 'todos';
   const vis = st.ofs === 'todos' ? filas : filas.filter((f) => f.sit === SIT[+st.ofs]);
-  const tC = tabla('t-oferta', [{ k: 'p', t: 'Proyecto', html: (r) => esc(r.p) + (r.d1 ? ' <span class="chip-d1">Distrito Uno</span>' : '') }, { k: 'z', t: 'Macrozona', cls: 'm' }, { k: 'sit', t: 'Situación', fmt: (v) => ['En construcción', 'Terminado', 'Por confirmar'][SIT.indexOf(v)] || v }, { k: 'des', t: 'Desarrollador' },
+  const tC = tabla('t-oferta', [{ k: 'p', t: 'Proyecto', html: (r) => esc(r.p) + (r.d1 ? ' <span class="chip-d1">Distrito Uno</span>' : '') }, { k: 'z', t: 'Macrozona', cls: 'm' }, { k: 'sit', t: 'Situación', fmt: (v) => ['En construcción', 'Terminado', 'Por confirmar', 'Vendido'][SIT.indexOf(v)] || v }, { k: 'des', t: 'Desarrollador' },
     { k: 'u', t: 'Unidades', num: true, fmt: (v) => nulo(v) ? '' : fN(v) }, { k: 'pr', t: 'Precio anunciado', fmt: (v, r) => (v || '') + (v && r.vig ? ' ‡' : '') }, { k: 'ent', t: 'Entrega' },
     { k: 'n', t: 'Escrituras desde 2019', num: true, cls: 's', fmt: (v, r) => nulo(v) ? '' : fN(v) + (r.pos ? ' †' : '') }, { k: 'u12', t: 'Últimos 12 meses', num: true, fmt: num },
     { k: 'conf', t: 'Confianza' }, { k: 'url', t: 'Fuente pública', nosort: true, html: (r) => lnk(r, r.fu) }], vis, { orden: 'n', max: 20 });
-  const segS = segBtn('ofs', [['todos', 'Todos (' + filas.length + ')'], ['0', 'En construcción (' + nC + ')'], ['1', 'Terminados (' + nT + ')'], ['2', 'Por confirmar (' + nR + ')']]);
+  const segS = segBtn('ofs', [['todos', 'Todos (' + filas.length + ')'], ['0', 'En construcción (' + nC + ')'], ['1', 'Terminados (' + nT + ')'], ['2', 'Por confirmar (' + nR + ')'], ['3', 'Vendidos (' + nV + ')']]);
   const bConf = ['Alta', 'Media', 'Baja'].map((c) => ({ t: c, v: cuenta('conf', c), txt: fN(cuenta('conf', c)) + ' · ' + fPct(cuenta('conf', c) / filas.length) }));
   const lider = dOrd[0];
-  out.html = lectura('Distrito Uno concentra ' + fPct(nD1 / totV) + ' de los departamentos escriturados en la ciudad desde 2019 (' + fN(nD1) + ' de ' + fN(totV) + '); ' + lider.p + ' es la torre con más escrituras. Hoy se identifican ' + fN(filas.length) + ' proyectos verticales: ' + fN(nC) + ' en construcción o preventa y ' + fN(nT) + ' terminados con unidades en venta.') +
-    '<div class="aviso">Avance con fuentes públicas al ' + esc(O.fecha) + '. El inventario disponible, los precios de lista vigentes y el avance de obra se confirman en el levantamiento en campo, que está en curso.</div>' + tiles(tl) +
+  out.html = lectura('Distrito Uno concentra ' + fPct(nD1 / totV) + ' de los departamentos escriturados en la ciudad desde 2019 (' + fN(nD1) + ' de ' + fN(totV) + '); ' + lider.p + ' es la torre con más escrituras. Hoy se identifican ' + fN(filas.length) + ' proyectos verticales: ' + fN(nC) + ' en construcción o preventa y ' + fN(nT) + ' terminados con unidades en venta.' + (cam.length ? ' En campo, ' + fN(nCam70) + ' de ' + fN(cam.length) + ' proyectos visitados están vendidos en 70% o más.' : '')) +
+    '<div class="aviso">Avance con fuentes públicas al ' + esc(O.fecha) + '. ' + (O.campo ? 'Los ' + fN(O.campo.n) + ' proyectos visitados del ' + esc(O.campo.zona) + ' se actualizaron con el levantamiento en campo del ' + esc(O.campo.fecha) + '; lo que dice la sala de ventas no está verificado.' : 'El inventario disponible, los precios de lista vigentes y el avance de obra se confirman en el levantamiento en campo, que está en curso.') + '</div>' + tiles(tl) +
+    (cam.length ? '<div class="fila">' + card('full', 'Levantamiento en campo|' + fN(nCam70) + ' de ' + fN(cam.length) + ' proyectos visitados están vendidos en 70% o más', 'Visitas a salas de ventas del ' + esc(O.campo.fecha) + '. Ordena con los encabezados', tCam,
+      'Unidades, disponibles y vendido: lo que dijo la sala de ventas, sin verificar; London, lista oficial. Precio de lista: listas y propuestas de las salas, antes de descuentos. ‡ Precio por confirmar. Quedan ' + fN(dispCam) + ' departamentos disponibles en los proyectos visitados.') + '</div>' : '') +
     '<div class="fila">' + card('', 'Distrito Uno|' + lider.p + ' y ' + dOrd[1].p + ' suman ' + fPct(((lider.n || 0) + (dOrd[1].n || 0)) / nD1) + ' de las escrituras de Distrito Uno', 'Escrituras verticales desde 2019, por torre', leyenda([{ c: '#0A95C7', t: 'Todas las escrituras' }, { c: '#89939E', t: 'Primera venta (desarrollador)' }]) + barras(bD1, { lw: 104 }), 'n = ' + fN(nD1) + ' escrituras. La diferencia entre las dos barras son reventas.') +
     card('', 'Distrito Uno|Distrito Uno escritura entre ' + fN(Math.min.apply(null, porAnio.slice(0, -1))) + ' y ' + fN(Math.max.apply(null, porAnio.slice(0, -1))) + ' departamentos al año', 'Escrituras verticales de Distrito Uno por año.' + notaAnio, barras(bAnio, { lw: 44 }) + verTabla(['Torre'].concat(ANIOS.map(String)), conAnio.map((f) => [f.p].concat(f.anio.map(fN)))), 'El año con más escrituras de cada torre está en la tabla de abajo. Pasa el cursor por cada año para ver qué torres escrituraron.') + '</div>' +
     '<div class="fila">' + card('full', 'Distrito Uno|Torre por torre: lo que se ve en el Registro y lo que se publica', 'Torres de CTU en Distrito Uno y su entorno', tD1, 'Precios del Registro: mediana de las escrituras desde 2019, en pesos de ' + ymTxt(LAST) + '; el m² es de la unidad. Precio anunciado: sitios y portales consultados el ' + O.fecha + '. ' + (notasU ? '* ' + notasU : '')) + '</div>' +
     '<div class="fila">' + card('full', 'Ciudad|Proyectos verticales en venta en Chihuahua capital', 'Filtra por situación; ordena con los encabezados', segS + tC, 'Escrituras: Registro Público, solo departamentos. Por confirmar: tiene escrituras recientes en el Registro, pero no está en la lista de proyectos en venta. ‡ Precio de un anuncio anterior; vigencia por confirmar. † El nombre en el Registro está por confirmar en campo. Una torre en preventa puede llevar meses vendiendo sin escrituras: la escritura llega con la entrega.') + '</div>' +
     '<div class="fila">' + card('', 'Cobertura|' + fN(nAlta) + ' de ' + fN(filas.length) + ' proyectos tienen fuente oficial', 'Confianza de la fuente pública de cada proyecto', barras(bConf, { lw: 60 }), 'Alta: sitio del proyecto o página del desarrollador. Media: portales, corredores, redes o notas. Baja: sin fuente localizada.') +
-    card('', 'Siguiente paso|Lo que confirma el levantamiento en campo', 'Datos que hoy no son públicos', '<div class="txt"><ul><li>Unidades totales: faltan en ' + fN(sinU) + ' de ' + fN(filas.length) + ' proyectos.</li><li>Precio de lista vigente: falta en ' + fN(sinP) + ' proyectos; los demás son precios de anuncio.</li><li>Unidades disponibles hoy, avance de obra y fecha de entrega.</li><li>Ritmo de venta en preventa, que el Registro no ve hasta la entrega.</li></ul></div>' +
+    card('', (O.campo ? 'Pendiente|Lo que falta confirmar en los proyectos no visitados' : 'Siguiente paso|Lo que confirma el levantamiento en campo'), 'Datos que hoy no son públicos', '<div class="txt"><ul><li>Unidades totales: faltan en ' + fN(sinU) + ' de ' + fN(filas.length) + ' proyectos.</li><li>Precio de lista vigente: falta en ' + fN(sinP) + ' proyectos; los demás son precios de anuncio.</li><li>Unidades disponibles hoy, avance de obra y fecha de entrega.</li><li>Ritmo de venta en preventa, que el Registro no ve hasta la entrega.</li></ul></div>' +
       '<details class="vt"><summary>Ver proyectos que no entran y por qué (' + O.excluidas.length + ')</summary><div class="tw"><table class="tabla-monitor"><thead><tr><th>Nombre</th><th>Motivo</th></tr></thead><tbody>' + O.excluidas.map((x) => '<tr><td>' + esc(x.p) + '</td><td>' + esc(x.m) + '</td></tr>').join('') + '</tbody></table></div></details>', '') + '</div>';
-  out.fuente = '<p class="fuente">Fuentes: Registro Público de la Propiedad de Chihuahua, datos a ' + ymTxt(LAST) + '; sitios de proyectos y desarrolladores, y portales inmobiliarios, consultados el ' + esc(O.fecha) + '. Procesado por Monitor. Inteligencia de Mercado.</p>';
+  out.fuente = '<p class="fuente">Fuentes: Registro Público de la Propiedad de Chihuahua, datos a ' + ymTxt(LAST) + '; sitios de proyectos y desarrolladores, y portales inmobiliarios, consultados el ' + esc(O.fecha) + (O.campo ? '; levantamiento en campo de Monitor del ' + esc(O.campo.fecha) : '') + '. Procesado por Monitor. Inteligencia de Mercado.</p>';
   return out;
 };
 
