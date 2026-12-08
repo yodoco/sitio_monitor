@@ -35,6 +35,8 @@ export const mediaUploads = pgTable("monitor_media_uploads", {
 export const tableroAccess = pgTable("monitor_tablero_access", {
   email: text("email").primaryKey(),
   note: text("note").notNull().default(""),
+  invitationId: text("invitation_id"),
+  invitedAt: timestamp("invited_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 export const tableroData = pgTable("monitor_tablero_data", {

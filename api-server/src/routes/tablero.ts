@@ -4,7 +4,7 @@ import { gzipSync } from "node:zlib";
 import { z } from "zod";
 import { clerkClient, getAuth } from "@clerk/express";
 import { db, tableroAccess, tableroData } from "@workspace/db";
-import { asc, eq } from "drizzle-orm";
+import { asc, eq, inArray } from "drizzle-orm";
 import { requireAdmin, sameOrigin } from "../middlewares/admin";
 import { readAdminEmails } from "../lib/site";
 
@@ -76,9 +76,56 @@ router.get("/tablero/data", requireTablero, async (req, res) => {
 });
 
 // ───────── Administración (panel /ad-min) ─────────
-router.get("/admin/tablero", requireAdmin, async (_req, res) => {
+// El acceso es por invitación: al autorizar un correo, Clerk le manda una invitación para crear su cuenta.
+// Quien ya tiene cuenta no recibe invitación: entra con su contraseña. Al quitar un correo se revoca su invitación pendiente.
+function siteOrigin(req: Request) {
+  const host = req.get("x-forwarded-host")?.split(",")[0].trim() ?? req.get("host");
+  const proto = req.get("x-forwarded-proto")?.split(",")[0].trim() ?? req.protocol;
+  return `${proto}://${host}`;
+}
+
+async function emailsWithAccount(emails: string[]) {
+  const found = new Set<string>();
+  for (let i = 0; i < emails.length; i += 100) {
+    const lote = emails.slice(i, i + 100);
+    const { data } = await clerkClient.users.getUserList({ emailAddress: lote, limit: 100 });
+    for (const u of data) for (const e of u.emailAddresses) if (lote.includes(e.emailAddress.toLowerCase())) found.add(e.emailAddress.toLowerCase());
+  }
+  return found;
+}
+
+async function revoke(invitationId: string | null) {
+  if (!invitationId) return;
+  try { await clerkClient.invitations.revokeInvitation(invitationId); } catch { /* ya aceptada, vencida o revocada */ }
+}
+
+async function invite(req: Request, email: string, previous: string | null) {
+  await revoke(previous);
+  const inv = await clerkClient.invitations.createInvitation({
+    emailAddress: email,
+    redirectUrl: `${siteOrigin(req)}/inteligencia-inmobiliaria/sign-up`,
+    notify: true,
+    ignoreExisting: true,
+  });
+  await db.update(tableroAccess).set({ invitationId: inv.id, invitedAt: new Date() }).where(eq(tableroAccess.email, email));
+}
+
+async function adminView() {
   const users = await db.select().from(tableroAccess).orderBy(asc(tableroAccess.createdAt));
-  res.json({ users: users.map(u => ({ email: u.email, note: u.note, createdAt: u.createdAt.toISOString() })), data: await dataMeta() });
+  let cuentas = new Set<string>();
+  let cuentasOk = true;
+  try { cuentas = await emailsWithAccount(users.map(u => u.email)); } catch { cuentasOk = false; }
+  return {
+    users: users.map(u => ({
+      email: u.email, note: u.note, createdAt: u.createdAt.toISOString(), invitedAt: u.invitedAt?.toISOString() ?? null,
+      hasAccount: cuentasOk ? cuentas.has(u.email) : null,
+    })),
+    data: await dataMeta(),
+  };
+}
+
+router.get("/admin/tablero", requireAdmin, async (_req, res) => {
+  res.json(await adminView());
 });
 
 const UsersBody = z.object({
@@ -90,13 +137,42 @@ const UsersBody = z.object({
 router.put("/admin/tablero/users", sameOrigin, requireAdmin, async (req, res) => {
   const parsed = UsersBody.safeParse(req.body);
   if (!parsed.success) { res.status(400).json({ error: "Revisa los correos: deben ser válidos y sin repetir (máximo 200)." }); return; }
-  const unique = [...new Map(parsed.data.users.map(u => [u.email, u])).values()];
+  const wanted = [...new Map(parsed.data.users.map(u => [u.email, u])).values()];
+  const before = await db.select().from(tableroAccess);
+  const prev = new Map(before.map(u => [u.email, u]));
+  const keep = new Set(wanted.map(u => u.email));
+  const removed = before.filter(u => !keep.has(u.email));
+  const added = wanted.filter(u => !prev.has(u.email));
   await db.transaction(async (tx) => {
-    await tx.delete(tableroAccess);
-    if (unique.length) await tx.insert(tableroAccess).values(unique);
+    if (removed.length) await tx.delete(tableroAccess).where(inArray(tableroAccess.email, removed.map(u => u.email)));
+    for (const u of wanted) if (prev.has(u.email) && prev.get(u.email)!.note !== u.note) await tx.update(tableroAccess).set({ note: u.note }).where(eq(tableroAccess.email, u.email));
+    if (added.length) await tx.insert(tableroAccess).values(added);
   });
-  const users = await db.select().from(tableroAccess).orderBy(asc(tableroAccess.createdAt));
-  res.json({ users: users.map(u => ({ email: u.email, note: u.note, createdAt: u.createdAt.toISOString() })), data: await dataMeta() });
+  for (const u of removed) await revoke(u.invitationId);
+  // invitaciones a los correos nuevos que aún no tienen cuenta
+  const invitations: { email: string; status: "invited" | "has_account" | "error" }[] = [];
+  if (added.length) {
+    let cuentas = new Set<string>();
+    try { cuentas = await emailsWithAccount(added.map(u => u.email)); } catch { /* si falla la consulta se intenta invitar */ }
+    for (const u of added) {
+      if (cuentas.has(u.email)) { invitations.push({ email: u.email, status: "has_account" }); continue; }
+      try { await invite(req, u.email, null); invitations.push({ email: u.email, status: "invited" }); }
+      catch (err) { req.log.warn({ errorName: (err as Error)?.name }, "tablero: invitación fallida"); invitations.push({ email: u.email, status: "error" }); }
+    }
+  }
+  res.json({ ...(await adminView()), invitations });
+});
+
+const InviteBody = z.object({ email: z.string().trim().toLowerCase().email().max(254) });
+router.post("/admin/tablero/users/invite", sameOrigin, requireAdmin, async (req, res) => {
+  const parsed = InviteBody.safeParse(req.body);
+  if (!parsed.success) { res.status(400).json({ error: "Correo no válido." }); return; }
+  const [row] = await db.select().from(tableroAccess).where(eq(tableroAccess.email, parsed.data.email));
+  if (!row) { res.status(404).json({ error: "Ese correo no está autorizado." }); return; }
+  if ((await emailsWithAccount([row.email])).has(row.email)) { res.status(409).json({ error: "Ese correo ya tiene cuenta: puede entrar con su contraseña." }); return; }
+  try { await invite(req, row.email, row.invitationId); }
+  catch (err) { req.log.warn({ errorName: (err as Error)?.name }, "tablero: invitación fallida"); res.status(502).json({ error: "No se pudo enviar la invitación. Intenta de nuevo." }); return; }
+  res.json(await adminView());
 });
 
 // El archivo se manda como text/plain para no chocar con el límite de 1 MB de express.json.

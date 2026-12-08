@@ -623,9 +623,9 @@ function AccessTab() {
 }
 
 /* ----------------------------- INTELIGENCIA INMOBILIARIA ----------------------------- */
-type TableroUser = { email: string; note: string; createdAt?: string };
+type TableroUser = { email: string; note: string; createdAt?: string; invitedAt?: string | null; hasAccount?: boolean | null };
 type TableroMeta = { cutoff: string; bytes: number; updatedAt: string; updatedBy: string } | null;
-type TableroAdmin = { users: TableroUser[]; data: TableroMeta };
+type TableroAdmin = { users: TableroUser[]; data: TableroMeta; invitations?: { email: string; status: 'invited' | 'has_account' | 'error' }[] };
 async function tableroApi<T>(path: string, init: RequestInit = {}): Promise<T> {
   const r = await fetch(`/api${path}`, { credentials: 'same-origin', ...init, headers: { Accept: 'application/json', ...(init.headers ?? {}) } });
   const body = await r.json().catch(() => ({}));
@@ -644,6 +644,7 @@ function TableroTab() {
   const [guardando, setGuardando] = useState(false);
   const [subiendo, setSubiendo] = useState(false);
   const [quitar, setQuitar] = useState<string | null>(null);
+  const [reenviando, setReenviando] = useState<string | null>(null);
   const archivo = useRef<HTMLInputElement>(null);
   const cargar = () => {
     setError(false);
@@ -658,10 +659,25 @@ function TableroTab() {
     tableroApi<TableroAdmin>('/admin/tablero/users', {
       method: 'PUT', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ users: lista.map(({ email, note }) => ({ email, note })) }),
-    }).then((r) => { setUsers(r.users); setMeta(r.data); toast({ title: aviso }); })
+    }).then((r) => {
+      setUsers(r.users); setMeta(r.data);
+      const inv = r.invitations?.[0];
+      if (inv?.status === 'error') toast({ title: 'Correo autorizado, pero no se pudo enviar la invitación', description: 'Usa "Reenviar invitación" en unos minutos.', variant: 'destructive' });
+      else toast({ title: aviso, description: inv?.status === 'invited' ? 'Se le envió una invitación por correo para crear su cuenta.' : inv?.status === 'has_account' ? 'Ya tenía cuenta: puede entrar con su contraseña.' : undefined });
+    })
       .catch((e: Error) => toast({ title: e.message, variant: 'destructive' }))
       .finally(() => setGuardando(false));
   };
+  const reenviar = (email: string) => {
+    setReenviando(email);
+    tableroApi<TableroAdmin>('/admin/tablero/users/invite', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email }) })
+      .then((r) => { setUsers(r.users); setMeta(r.data); toast({ title: 'Invitación enviada', description: email }); })
+      .catch((e: Error) => toast({ title: e.message, variant: 'destructive' }))
+      .finally(() => setReenviando(null));
+  };
+  const estado = (u: TableroUser) => u.hasAccount ? 'Cuenta creada'
+    : u.hasAccount === false ? (u.invitedAt ? `Invitación enviada el ${format(new Date(u.invitedAt), "d 'de' MMMM", { locale: es })}` : 'Sin invitación')
+    : null;
   const correo = nuevo.trim().toLowerCase();
   const repetido = users.some((u) => u.email === correo);
   const agregar = () => {
@@ -686,7 +702,7 @@ function TableroTab() {
 
   return (
     <div className="max-w-3xl space-y-6">
-      <Card title="Usuarios autorizados" desc="Cada persona crea su cuenta en /inteligencia-inmobiliaria con su correo y contraseña, y verifica su correo. Solo entran los correos de esta lista y los administradores."
+      <Card title="Usuarios autorizados" desc="El acceso es por invitación: al autorizar un correo, se le envía una invitación para crear su cuenta. Solo entran los correos de esta lista y los administradores; al quitar un correo, pierde el acceso de inmediato."
         actions={<a href={`${BASE}/inteligencia-inmobiliaria`} target="_blank" rel="noreferrer" className="btn-outline !py-2 text-xs" data-testid="link-open-tablero"><ArrowUpRight className="h-3.5 w-3.5" />Abrir el tablero</a>}>
         <div className="space-y-4">
           {users.length === 0 && <p className="text-sm text-slate-text">Todavía no hay correos autorizados.</p>}
@@ -696,9 +712,16 @@ function TableroTab() {
                 <li key={u.email} className="flex items-center justify-between gap-3 px-4 py-3 text-sm">
                   <div className="min-w-0">
                     <p className="truncate font-semibold text-navy">{u.email}</p>
-                    <p className="text-xs text-slate-text">{[u.note, u.createdAt && `desde ${format(new Date(u.createdAt), "d 'de' MMMM 'de' yyyy", { locale: es })}`].filter(Boolean).join(' · ')}</p>
+                    <p className="text-xs text-slate-text">{[u.note, estado(u), u.createdAt && `autorizado el ${format(new Date(u.createdAt), "d 'de' MMMM 'de' yyyy", { locale: es })}`].filter(Boolean).join(' · ')}</p>
                   </div>
-                  <button type="button" onClick={() => setQuitar(u.email)} disabled={guardando} className="text-slate-text hover:text-destructive" aria-label={`Quitar ${u.email}`}><Trash2 className="h-4 w-4" /></button>
+                  <div className="flex shrink-0 items-center gap-3">
+                    {u.hasAccount === false && (
+                      <button type="button" onClick={() => reenviar(u.email)} disabled={reenviando !== null || guardando} className="btn-outline !py-1.5 text-xs" data-testid={`button-tablero-invite-${u.email}`}>
+                        {reenviando === u.email ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Mail className="h-3.5 w-3.5" />}{u.invitedAt ? 'Reenviar invitación' : 'Enviar invitación'}
+                      </button>
+                    )}
+                    <button type="button" onClick={() => setQuitar(u.email)} disabled={guardando} className="text-slate-text hover:text-destructive" aria-label={`Quitar ${u.email}`}><Trash2 className="h-4 w-4" /></button>
+                  </div>
                 </li>
               ))}
             </ul>
@@ -729,7 +752,7 @@ function TableroTab() {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>¿Quitar el acceso?</AlertDialogTitle>
-            <AlertDialogDescription>{quitar} ya no podrá ver el tablero. Puedes volver a autorizarlo después.</AlertDialogDescription>
+            <AlertDialogDescription>{quitar} ya no podrá ver el tablero y, si no había creado su cuenta, su invitación deja de servir. Puedes volver a autorizarlo después.</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancelar</AlertDialogCancel>
